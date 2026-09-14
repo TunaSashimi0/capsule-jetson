@@ -74,6 +74,8 @@ def autofocus_capture(
     *,
     stop_event: threading.Event | None = None,
     progress: Callable[[str], None] | None = None,
+    score_frame: Callable[[np.ndarray], float] | None = None,
+    settle_seconds: float = 0.06,
 ) -> FocusScanResult:
     """Autofocus an already-streaming B0181 camera without reducing frame size."""
 
@@ -92,7 +94,7 @@ def autofocus_capture(
             ok, frame = capture.read()
             if not ok:
                 raise RuntimeError("camera stopped delivering frames during autofocus")
-            scores.append(sharpness_score(frame))
+            scores.append((score_frame or sharpness_score)(frame))
         return statistics.median(scores)
 
     # The module rails, including the VCM, are powered only while Argus is
@@ -108,9 +110,9 @@ def autofocus_capture(
     for position in range(0, 1001, 50):
         check_stopped()
         set_focus(bus, position)
-        time.sleep(0.06)
+        time.sleep(settle_seconds)
         coarse_scores[position] = read_score()
-        report(f"coarse scan {position}/1000")
+        report(f"coarse scan {position}/1000, score {coarse_scores[position]:.2f}")
 
     coarse_best = max(coarse_scores, key=coarse_scores.get)
     fine_scores: dict[int, float] = {}
@@ -119,13 +121,13 @@ def autofocus_capture(
     for position in range(fine_start, fine_stop + 1, 10):
         check_stopped()
         set_focus(bus, position)
-        time.sleep(0.06)
+        time.sleep(settle_seconds)
         fine_scores[position] = read_score()
         report(f"fine scan {position}")
 
     best_position = max(fine_scores, key=fine_scores.get)
     set_focus(bus, best_position)
-    time.sleep(0.12)
+    time.sleep(max(0.12, settle_seconds))
     best_score = read_score(frame_count=4)
     scores = [*coarse_scores.values(), *fine_scores.values(), best_score]
     worst_score = min(scores)

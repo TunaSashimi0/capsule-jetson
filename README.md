@@ -9,6 +9,182 @@ Codebase documentation:
 
 The current build is intended for controlled development and supervised trials on a trusted network. Read the production-readiness document before exposing the API or enabling unattended solenoid control.
 
+## Collect training images from both cameras
+
+Use the dedicated camera interface to collect images on the Jetson and train on
+your SSH client/host machine. It provides two live previews, a **Capture both
+cameras** button (also Space), and timed capture with an interval and pair limit.
+It runs independently of YOLO, solenoid control, and OceanMES.
+
+### Run the collector in Docker
+
+From your SSH terminal on the Jetson, run as your normal user:
+
+```bash
+bash scripts/relaunch_collector_docker.sh
+```
+
+This builds `yolo-capsule:collector` with the current source, then stops the local
+collector and the existing `yolo-capsule` counter container to release the cameras.
+It launches the `capsule-collector` container and waits for both cameras to become
+ready. It requests sudo authentication in your terminal if Docker requires it.
+The existing image captures and tuning settings remain in the bind-mounted
+`data/captures/` directory. The UI continues to use **http://localhost:8001**
+through SSH port forwarding. Both live feeds, capture controls and tuning controls
+are on that page.
+
+The deployment uses `compose.collector.yml` and the same Jetson Dockerfile as
+the counter, with a collector-specific command and camera-readiness health check.
+To inspect or stop it:
+
+```bash
+sudo docker compose --env-file .env.jetson -f compose.collector.yml ps
+sudo docker compose --env-file .env.jetson -f compose.collector.yml logs --tail=50
+sudo docker compose --env-file .env.jetson -f compose.collector.yml stop
+```
+
+### Run directly on the Jetson
+
+On the Jetson, release the cameras by stopping inference in the existing counter
+UI, or run this if the counter is listening on port 8000:
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8000/stop
+```
+
+Then start the collector from the repository root using the existing environment:
+
+```bash
+.venv/bin/python -m src.collector.main
+```
+
+To keep collection available independently of the terminal, run it as a
+transient user service instead (do not also run the foreground command):
+
+```bash
+systemd-run --user --unit=capsule-collector --collect \
+  --working-directory="$PWD" --property=TimeoutStopSec=20s \
+  "$PWD/.venv/bin/python" -m src.collector.main
+
+# Status, logs, and shutdown:
+systemctl --user status capsule-collector
+journalctl --user -u capsule-collector -n 50
+systemctl --user stop capsule-collector
+```
+
+This does not install a boot service. Restart it after a reboot; whether a user
+service survives the last SSH logout depends on the machine's user-manager setup.
+
+On your **host/training machine**, open an SSH tunnel (replace `JETSON_HOST` with
+the same hostname or IP you use to SSH into this Jetson):
+
+```bash
+ssh -N -L 8001:127.0.0.1:8001 tuna@JETSON_HOST
+```
+
+Open **http://localhost:8001** in your host's browser. VS Code Remote SSH users
+can instead forward port **8001** in the Ports panel.
+
+Choose a session name, then capture individual pairs or start timed capture.
+The default is one pair every 2 seconds, stopping after 100 pairs (200 images).
+Set the limit to 0 to continue until stopped. **Timed capture runs on the Jetson
+and continues when the browser closes.** The Stop button waits for the current
+pair to finish. Camera failures and low disk space stop timed capture visibly.
+
+Images are saved at the camera's capture resolution (default **3280 × 2464**),
+with JPEG quality 97 and no detection overlays. Only the browser previews are
+resized. Each pair is committed as a directory after both images and metadata
+have been written:
+
+```text
+data/captures/<session>/<UTC timestamp + unique ID>/
+  <ID>_camera-1.jpg
+  <ID>_camera-2.jpg
+  metadata.json
+```
+
+Metadata records source, actual dimensions, frame receive timestamps, and the
+time difference between the two frames. These are the latest frames from two
+independent streams, **not hardware-synchronized stereo exposures**. Frame
+timestamps represent receipt by the application, not sensor exposure time.
+Existing captures survive restarts; the UI counters measure the current run.
+If power is lost during a write, a hidden `.pending-*` directory may remain;
+completed pairs have no such prefix. Generated captures are excluded from Git
+and Docker build contexts.
+
+Stop timed capture, then copy to your **host/training machine**:
+
+```bash
+rsync -av --progress --exclude='.pending-*' tuna@JETSON_HOST:/home/tuna/capsule-jetson/data/captures/ ./training-captures/
+```
+
+The copy is repeatable and keeps the Jetson originals. Annotate the JPEGs on the
+host before training; these captures do not contain bounding-box labels. Keep
+both lenses and adjacent frames from each collection session in the same
+train/validation/test split to avoid near-duplicate leakage.
+
+The collector defaults to CSI sources `csi:0` and `csi:1`, 21 fps capture, fixed
+17 ms exposure, high-quality ISP edge enhancement, and one autofocus pass when
+each camera opens. Per-camera imaging settings are saved in
+`data/captures/.imaging-settings.json`. Both cameras use 17 ms exposure at 1×
+analog/digital gain for reflective capsules; the earlier 40 ms chamber-only
+setting overexposed the capsule surfaces. It retries failed
+cameras every five seconds. An autofocus failure is shown beside that lens;
+inspect sharpness before gathering a batch. To preserve the current lens focus,
+pass `--no-autofocus`. Both cameras must be fresh before a pair can be saved.
+Stop the collector with Ctrl+C before restarting inference in the counter UI.
+
+Useful options:
+
+```bash
+# Different storage disk or capture mode (choose a camera-supported mode):
+.venv/bin/python -m src.collector.main --output /path/to/captures --width 1920 --height 1080 --fps 30
+
+# USB cameras:
+.venv/bin/python -m src.collector.main --source 0 --secondary-source 1 --no-autofocus
+
+# Try the UI without cameras; synthetic images go to data/capture-demo/:
+.venv/bin/python -m src.collector.main --demo --width 640 --height 480
+```
+
+The local environment needs FastAPI, Uvicorn, NumPy, and OpenCV, already present
+in this project's `.venv`. CSI capture uses the existing OpenCV GStreamer backend
+when available, or the native `gst-launch-1.0` pipeline on Jetson when the OpenCV
+wheel lacks GStreamer. No new Python packages or model weights are needed.
+Keep a single collector process; multiple camera owners will conflict. The
+service listens only on loopback by default for access through SSH.
+
+### Tune lighting and focus for surface defects
+
+Each camera has independent exposure/gain, manual focus, ISP noise reduction,
+ISP edge enhancement, gamma and local contrast (CLAHE) controls. Click the capsule
+in the preview to place the focus region, select its size, then use **Apply &
+refocus region**. Use **Full-resolution original** and **Focus region** to judge
+small defects; a resized live preview cannot show every sensor pixel. The displayed
+brightness, clipped-pixel percentages and sharpness are measured on the original
+selected region. Sharpness is a relative focus aid, not a defect score.
+
+Exposure 0 enables automatic exposure; analog gain then caps the permitted gain.
+For consistent training capture, choose fixed exposure and gain once the lighting
+is set. Exposure must fit inside the frame period. Longer exposures need a stationary
+capsule; moving capsules need shorter exposures and more physical light.
+
+Temporal noise reduction defaults to off; ISP edge enhancement defaults to
+**High quality** (mode 2). Gamma defaults to 1 and CLAHE defaults to off.
+Gamma above 1 brightens the preview; CLAHE adds local contrast. These software
+enhancements affect the preview and the optional **Enhanced view**. Enable **Save
+enhanced JPEG copies alongside originals** to save additional `_enhanced.jpg`
+files; original JPEGs always remain. Metadata records both acquisition settings
+and processing parameters. Do not import originals and enhanced copies as
+independent train/test examples. Preview processing occurs after resizing; inspect
+the full-resolution enhanced view to evaluate the processing used for saved copies.
+
+An autofocus warning indicates little change in sharpness across the focus scan;
+place a visible textured capsule or target in the region and repeat. An empty
+inspection chamber is not sufficient to validate capsule-surface focus.
+See [camera verification and tuning notes](docs/camera-tuning.md) for measurements,
+source mapping, and lighting considerations.
+
 ## Current Dataset
 
 The source labels are expected at:

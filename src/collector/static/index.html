@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Training image collector</title>
+  <link rel="stylesheet" href="/static/collector.css">
+  <script src="/static/collector.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><div><p class="eyebrow">CAPSULE / DATA COLLECTION</p><h1>Training image collector</h1><p>Two lenses. One capture. Full-resolution images.</p></div><span id="connection" class="badge">Connecting…</span></header>
+    <div id="demo" class="notice" hidden>Demo mode — these are synthetic images, not training photographs.</div>
+    <section class="cameras" aria-label="Live camera views">
+      <article class="camera"><div class="camera-heading"><h2>Camera 1</h2><span id="source0">Lens 1</span></div><div class="viewport"><img id="preview0" alt="Live view from camera 1" hidden><span id="placeholder0">Waiting for camera…</span></div><p id="camera0">Starting…</p></article>
+      <article class="camera"><div class="camera-heading"><h2>Camera 2</h2><span id="source1">Lens 2</span></div><div class="viewport"><img id="preview1" alt="Live view from camera 2" hidden><span id="placeholder1">Waiting for camera…</span></div><p id="camera1">Starting…</p></article>
+    </section>
+    <p class="inspection-help">Click a capsule in either view to position its focus region. Apply settings or refocus, then inspect the original at full resolution. Brightness, clipping and sharpness measurements use the original focus region.</p>
+    <section class="controls" aria-label="Capture controls">
+      <div class="session"><label for="session">Session name</label><input id="session" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" placeholder="capsules-batch-01"><small>Group images by batch, lighting or setup.</small></div>
+      <div class="manual"><button id="capture" class="primary" disabled>Capture both cameras</button><small>2 original images · Space to capture</small></div>
+      <div class="timed"><label for="interval">Capture every (seconds)</label><input id="interval" type="number" min="0.5" max="3600" step="0.5" value="2"></div>
+      <div class="timed"><label for="limit">Number of pairs</label><input id="limit" type="number" min="0" max="100000" step="1" value="100"><small>0 = until stopped</small></div>
+      <div class="batch-buttons"><button id="start" disabled>Start timed capture</button><button id="stop" class="stop" hidden>Stop capture</button></div>
+    </section>
+    <div id="message" role="status" aria-live="polite">Waiting for both cameras to become ready.</div>
+    <section class="summary" aria-label="Collection summary"><div><span class="metric" id="count">0</span><span>original images saved this run</span></div><div><span class="metric" id="progress">—</span><span>timed capture pairs</span></div><div><span class="metric" id="space">—</span><span>free storage on Jetson</span></div></section>
+    <footer><p>Saved on the Jetson: <code id="storage">…</code></p><p id="last">No images captured in this run.</p><p>Timed capture continues if you close this tab. Stop it here before transferring a session.</p><details><summary>Copy images to your training machine</summary><p>Run on your host machine, replacing <code>JETSON_HOST</code> with your SSH hostname or IP:</p><pre id="transfer">rsync -av --progress tuna@JETSON_HOST:/home/tuna/capsule-jetson/data/captures/ ./training-captures/</pre><p>Each pair has two JPEGs and metadata. Annotate the images on the host before training. Keep images from the same session in the same dataset split.</p></details></footer>
+  </main>
+</body>
+</html>

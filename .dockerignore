@@ -5,6 +5,8 @@ __pycache__
 .pytest_cache
 
 data/prepared
+data/captures
+data/capture-demo
 data/samples/*
 !data/samples/.gitkeep
 labeled_data

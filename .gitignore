@@ -31,6 +31,8 @@ Thumbs.db
 /data/samples/*
 !/data/samples/.gitkeep
 /data/oceanmes/
+/data/captures/
+/data/capture-demo/
 /datasets/
 *.cache
 

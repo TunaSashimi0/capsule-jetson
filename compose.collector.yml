@@ -1,0 +1,52 @@
+services:
+  capsule-collector:
+    build:
+      context: .
+      dockerfile: Dockerfile.jetson
+      args:
+        BASE_IMAGE: ${JETSON_BASE_IMAGE:?Set JETSON_BASE_IMAGE in .env.jetson for this Jetson}
+    image: yolo-capsule:collector
+    container_name: capsule-collector
+    network_mode: host
+    runtime: nvidia
+    ipc: host
+    user: "${COLLECTOR_UID:-1000}:${COLLECTOR_GID:-1000}"
+    command:
+      - python3
+      - -m
+      - src.collector.main
+      - --host
+      - "127.0.0.1"
+      - --port
+      - "8001"
+      - --source
+      - "${CAPSULE_SOURCE:-csi:0}"
+      - --secondary-source
+      - "${CAPSULE_SECONDARY_SOURCE:-csi:1}"
+      - --width
+      - "${CAPSULE_CAPTURE_WIDTH:-3280}"
+      - --height
+      - "${CAPSULE_CAPTURE_HEIGHT:-2464}"
+      - --fps
+      - "${CAPSULE_CAPTURE_FPS:-21}"
+    environment:
+      COLLECTOR_HOST_STORAGE: ${COLLECTOR_HOST_STORAGE:-/home/tuna/capsule-jetson/data/captures}
+      YOLO_CONFIG_DIR: /tmp/ultralytics
+      MPLCONFIGDIR: /tmp/matplotlib
+    volumes:
+      - ./data:/app/data
+      - /tmp/argus_socket:/tmp/argus_socket
+    devices:
+      - /dev/i2c-9:/dev/i2c-9
+      - /dev/i2c-10:/dev/i2c-10
+    group_add:
+      - "44"
+      - "104"
+      - "116"
+    healthcheck:
+      test: ["CMD", "python3", "-m", "src.collector.health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    restart: unless-stopped
