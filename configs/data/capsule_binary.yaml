@@ -1,0 +1,8 @@
+path: data/prepared_binary_1280_complete
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: "capsule_defect"
+  1: "capsule_good"

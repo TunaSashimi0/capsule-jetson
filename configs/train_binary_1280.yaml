@@ -1,0 +1,47 @@
+# Starting configuration; compare validation results before claiming optimal settings.
+task: obb
+model: yolo11s-obb.pt
+data: configs/data/capsule_binary.yaml
+imgsz: 1280
+rect: false
+multi_scale: 0.0
+epochs: 200
+patience: 40
+batch: 4
+workers: 0
+device: '0'
+amp: true
+pretrained: true
+single_cls: false
+optimizer: AdamW
+lr0: 0.001
+lrf: 0.01
+cos_lr: true
+warmup_epochs: 5.0
+weight_decay: 0.0005
+# More emphasis on good/bad discrimination while retaining localization losses.
+cls: 1.0
+box: 7.5
+dfl: 1.5
+# Keep subtle surface/color defects visible; avoid blended synthetic defects.
+hsv_h: 0.0
+hsv_s: 0.15
+hsv_v: 0.15
+degrees: 15.0
+translate: 0.05
+scale: 0.2
+fliplr: 0.5
+flipud: 0.5
+mosaic: 0.0
+mixup: 0.0
+copy_paste: 0.0
+seed: 42
+deterministic: true
+cache: false
+val: true
+plots: true
+save: true
+save_period: 10
+project: runs/train
+name: capsule_binary_1280
+exist_ok: false

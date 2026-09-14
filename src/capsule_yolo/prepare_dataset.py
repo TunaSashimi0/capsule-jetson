@@ -251,12 +251,13 @@ def write_data_yaml(output_dir: Path, data_yaml: Path, class_names: list[str]) -
     )
 
 
-def prepare_dataset(source_dir: Path, output_dir: Path, seed: int, split: DatasetSplit) -> None:
+def prepare_dataset(source_dir: Path, output_dir: Path, seed: int, split: DatasetSplit,
+                    data_yaml: Path = DATA_YAML) -> None:
     class_names = load_class_names(source_dir)
     pairs = find_pairs(source_dir, len(class_names))
     splits = split_pairs(pairs, split, seed)
     clipped_boxes, clipped_coordinates = copy_split_files(splits, output_dir, len(class_names))
-    write_data_yaml(output_dir, DATA_YAML, class_names)
+    write_data_yaml(output_dir, data_yaml, class_names)
 
     print(f"Prepared dataset from {source_dir}")
     print(f"Classes: {', '.join(f'{index}={name}' for index, name in enumerate(class_names))}")
@@ -279,13 +280,25 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--train", type=float, default=0.74, help="Training split ratio.")
     parser.add_argument("--val", type=float, default=0.16, help="Validation split ratio.")
     parser.add_argument("--test", type=float, default=0.10, help="Test split ratio.")
+    parser.add_argument("--data-yaml", default=str(DATA_YAML), help="Output dataset YAML.")
+    parser.add_argument("--stratify", action="store_true", help="Audit images and randomly split within good/bad class-presence groups; requires a new output directory.")
+    parser.add_argument("--allow-orphan-labels", action="store_true", help="With --stratify, report and exclude labels without images.")
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
     split = DatasetSplit(train=args.train, val=args.val, test=args.test)
-    prepare_dataset(project_path(args.source), project_path(args.output), args.seed, split)
+    if args.stratify:
+        from .dataset_audit import prepare
+
+        prepare(project_path(args.source), project_path(args.output), project_path(args.data_yaml),
+                args.seed, args.allow_orphan_labels, split)
+    else:
+        if args.allow_orphan_labels:
+            raise ValueError("--allow-orphan-labels requires --stratify for an exclusion report")
+        prepare_dataset(project_path(args.source), project_path(args.output), args.seed, split,
+                        project_path(args.data_yaml))
 
 
 if __name__ == "__main__":

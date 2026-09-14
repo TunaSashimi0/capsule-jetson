@@ -323,6 +323,9 @@ data/prepared/labels/test
 
 ## Train
 
+For the prepared good/bad dataset, reviewed 1280 x 1280 FP16 training settings,
+and manual terminal commands, see [binary capsule training](docs/binary-training.md).
+
 ```powershell
 python -m src.capsule_yolo.train --model yolo11s-obb.pt --epochs 100 --imgsz 1280 --batch 4 --workers 0 --device 0 --name capsule_yolo11s_obb --output-model models/trained/capsule_yolo11s_obb_best.pt
 ```

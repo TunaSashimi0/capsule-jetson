@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 from pathlib import Path
 
+import yaml
 from ultralytics import YOLO
+from ultralytics.cfg import get_cfg
 
 from .config import (
     DATA_YAML,
@@ -19,6 +22,8 @@ from .config import (
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train a YOLO11-OBB capsule detector.")
+    parser.add_argument("--config", help="Training YAML; explicit CLI options override its values.")
+    parser.add_argument("--dry-run", action="store_true", help="Validate and print settings without training.")
     parser.add_argument("--model", default=DEFAULT_BASE_MODEL, help="Base OBB model or checkpoint.")
     parser.add_argument("--data", default=str(DATA_YAML), help="Dataset YAML.")
     parser.add_argument("--imgsz", type=int, default=DEFAULT_MODEL_IMGSZ, help="Training image size.")
@@ -43,9 +48,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    args = build_parser().parse_args()
-    model = YOLO(args.model)
-    model.train(
+    parser = build_parser()
+    preliminary, _ = parser.parse_known_args()
+    config = {}
+    if preliminary.config:
+        config = yaml.safe_load(project_path(preliminary.config).read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError("Training config must be a YAML mapping")
+        cli_keys = {action.dest for action in parser._actions} - {"config", "dry_run", "output_model"}
+        parser.set_defaults(**{key: value for key, value in config.items() if key in cli_keys})
+    args = parser.parse_args()
+    training_args = dict(config)
+    training_args.update(
         data=args.data,
         imgsz=args.imgsz,
         epochs=args.epochs,
@@ -57,6 +71,16 @@ def main() -> None:
         seed=args.seed,
         amp=args.amp,
     )
+    training_args["data"] = str(project_path(args.data))
+    training_args["project"] = str(project_path(args.project))
+    training_args["model"] = args.model
+    get_cfg(overrides=training_args)  # Catch unsupported settings before loading a model.
+    if args.dry_run:
+        print(json.dumps(training_args, indent=2))
+        print("Settings validated. No training started.")
+        return
+    model = YOLO(args.model)
+    model.train(**training_args)
 
     # Ultralytics increments an existing run name (for example, ``name-2``).
     # Use the trainer's resolved checkpoint path instead of reconstructing it

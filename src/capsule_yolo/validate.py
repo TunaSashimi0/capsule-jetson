@@ -14,6 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--imgsz", type=int, default=DEFAULT_MODEL_IMGSZ, help="Validation image size.")
     parser.add_argument("--batch", type=int, default=4, help="Batch size.")
     parser.add_argument("--device", default=DEFAULT_DEVICE, help="Device such as 0, cpu, cuda:0.")
+    parser.add_argument("--split", choices=("val", "test"), default="val", help="Use test only after model selection.")
     parser.add_argument(
         "--half",
         action=argparse.BooleanOptionalAction,
@@ -38,6 +39,7 @@ def main() -> None:
         "batch": args.batch,
         "device": args.device,
         "half": args.half,
+        "split": args.split,
     }
     if args.task:
         validation_args["task"] = args.task
