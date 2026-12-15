@@ -5,6 +5,8 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Protocol
 
+from src.capsule_yolo.weighing import WeighingService, chamber_handshake
+
 
 DEFAULT_MAX_FRAME_AGE_SECONDS = 5.0
 
@@ -136,6 +138,7 @@ class SolenoidCycleController:
         inference_snapshot: Callable[[], dict[str, object]],
         driver_factory: Callable[[SolenoidSettings], SolenoidDriver] = MCP230xxSolenoidDriver,
         max_frame_age_seconds: float = DEFAULT_MAX_FRAME_AGE_SECONDS,
+        weighing: WeighingService | None = None,
     ) -> None:
         settings.validate()
         if max_frame_age_seconds <= 0:
@@ -144,6 +147,8 @@ class SolenoidCycleController:
         self._inference_snapshot = inference_snapshot
         self._driver_factory = driver_factory
         self._max_frame_age_seconds = max_frame_age_seconds
+        self._weighing = weighing if weighing and weighing.settings.enabled else None
+        self._requires_empty_reset = bool(self._weighing and self._weighing.pending_admission)
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -167,7 +172,15 @@ class SolenoidCycleController:
                 return
             if self._thread and self._thread.is_alive():
                 return
+            if self._weighing is not None:
+                try:
+                    self._weighing.require_calibrated()
+                except ValueError as exc:
+                    self._stats.status = "waiting_for_calibration"
+                    self._stats.error = str(exc)
+                    return
             self._stop_event.clear()
+            self._minimum_start_counts = None
             self._stats.error = None
             self._thread = threading.Thread(target=self._run, daemon=True)
             self._thread.start()
@@ -192,11 +205,18 @@ class SolenoidCycleController:
             if not (self._thread and self._thread.is_alive()):
                 self._thread = None
 
+    @property
+    def running(self) -> bool:
+        with self._lock:
+            return bool(self._thread and self._thread.is_alive())
+
     def stats(self) -> dict[str, object]:
         with self._lock:
             payload = asdict(self._stats)
             deadline = self._phase_deadline
             inspection_start = self._inspection_start_counts
+            payload["running"] = bool(self._thread and self._thread.is_alive())
+            payload["requires_empty_reset"] = self._requires_empty_reset
         payload["seconds_remaining"] = max(0.0, deadline - time.monotonic()) if deadline else 0.0
         if inspection_start is not None:
             current = self._camera_inference_counts(self._inference_snapshot())
@@ -233,6 +253,8 @@ class SolenoidCycleController:
 
     def _run_cycle(self) -> bool:
         assert self._driver is not None
+        if self._weighing is not None:
+            return self._run_weighed_cycle()
         snapshot = self._inference_snapshot()
         start_counts = self._camera_inference_counts(snapshot)
         with self._lock:
@@ -280,6 +302,91 @@ class SolenoidCycleController:
             "cooldown",
             deadline=time.monotonic() + self._settings.cooldown_seconds,
         )
+        return self._wait_phase(require_inference=False)
+
+    def acknowledge_empty_chamber(self) -> None:
+        """Called only after an operator's successful manual empty-chamber tare."""
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                raise RuntimeError("Stop the automatic cycle before resetting the chamber")
+            if self._weighing is not None:
+                self._weighing.acknowledge_empty()
+            self._requires_empty_reset = False
+
+    def _confirm_empty(self, *, after: float) -> bool:
+        assert self._weighing is not None
+        self._set_phase("confirming_empty")
+        deadline = time.monotonic() + self._weighing.settings.timeout_seconds
+        while not self._stop_event.is_set():
+            handshake = chamber_handshake(self._inference_snapshot(), after=after)
+            if handshake["status"] == "agreed" and handshake["capsule_count"] == 0:
+                return True
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Empty chamber not confirmed by both cameras; valves held closed")
+            self._stop_event.wait(0.05)
+        return False
+
+    def _run_weighed_cycle(self) -> bool:
+        assert self._driver is not None and self._weighing is not None
+        scale = self._weighing
+        scale.require_calibrated()
+        if self._requires_empty_reset:
+            raise RuntimeError("Previous cycle may contain capsules; clear the chamber and use Zero empty chamber before restarting")
+        if not self._confirm_empty(after=time.monotonic()):
+            return False
+        self._set_phase("zeroing")
+        scale.tare(self._stop_event, empty_snapshot=self._inference_snapshot)
+        if self._stop_event.is_set() or not self._inference_ready():
+            return False
+        start_counts = self._camera_inference_counts(self._inference_snapshot())
+        with self._lock:
+            self._stats.cycle_id += 1
+            cycle_id = self._stats.cycle_id
+            self._inspection_start_counts = start_counts
+            self._stats.inspection_inferences = 0
+            self._stats.inspection_inferences_by_camera = [0 for _ in start_counts]
+            self._requires_empty_reset = True
+        scale.mark_admitted(cycle_id)
+        self._driver.set_channel(self._settings.intake_channel, True)
+        self._set_phase("intake_open", channel=self._settings.intake_channel,
+                        deadline=time.monotonic() + self._settings.intake_seconds)
+        if not self._wait_phase(require_inference=True):
+            raise RuntimeError("Cycle interrupted after admission; clear and zero the chamber before restarting")
+        self._driver.set_channel(self._settings.intake_channel, False)
+        intake_closed = time.monotonic()
+        self._set_phase("settling_after_intake", deadline=intake_closed + scale.settings.settle_seconds)
+        if not self._wait_phase(require_inference=True):
+            raise RuntimeError("Inference interrupted while capsules settled")
+        # Keep the existing inspection window, now entirely after intake and
+        # mechanical settling. Scale sampling and the camera handshake follow.
+        self._set_phase("inspecting", deadline=time.monotonic() + self._settings.inspection_seconds)
+        if not self._wait_phase(require_inference=True) or not self._finish_inspection():
+            raise RuntimeError("Both cameras must complete inspection before weighing/discharge")
+        scale.record(self._inference_snapshot, cycle_id=cycle_id,
+                     cancel=self._stop_event, after=intake_closed + scale.settings.settle_seconds,
+                     phase=self._set_phase, already_settled=True)
+        if self._stop_event.is_set():
+            return False
+        self._driver.set_channel(self._settings.discharge_channel, True)
+        self._set_phase("discharge_open", channel=self._settings.discharge_channel,
+                        deadline=time.monotonic() + self._settings.discharge_seconds)
+        if not self._wait_phase(require_inference=False):
+            return False
+        self._driver.set_channel(self._settings.discharge_channel, False)
+        self._driver.all_off()
+        released_at = time.monotonic()
+        self._set_phase("settling_after_discharge", deadline=released_at + scale.settings.settle_seconds)
+        if not self._wait_phase(require_inference=False):
+            return False
+        if not self._confirm_empty(after=released_at + scale.settings.settle_seconds):
+            return False
+        self._set_phase("zeroing")
+        scale.tare(self._stop_event, empty_snapshot=self._inference_snapshot, already_settled=True,
+                   verify_previous_zero=True)
+        scale.acknowledge_empty()
+        with self._lock:
+            self._requires_empty_reset = False
+        self._set_phase("cooldown", deadline=time.monotonic() + self._settings.cooldown_seconds)
         return self._wait_phase(require_inference=False)
 
     def _wait_for_inference(self) -> bool:

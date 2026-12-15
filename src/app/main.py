@@ -20,9 +20,12 @@ from fastapi.templating import Jinja2Templates
 
 from src.capsule_yolo.config import DEFAULT_MODEL_IMGSZ, DEFAULT_TRAINED_MODEL, PROJECT_ROOT
 from src.capsule_yolo.solenoid import SolenoidCycleController, SolenoidSettings
+from src.capsule_yolo.weighing import DemoScale, WeighingService, WeighingSettings, chamber_handshake
+from src.app.weighing import scale_router
 from src.app.settings import CounterSettingsUpdate
 from src.app.video_worker import CounterSettings, VideoWorker
 from src.oceanmes import EdgeEventLog, OceanMesHeartbeat, OceanMesSettings
+from src.oceanmes.runtime import RuntimeBridge
 
 
 def env_bool(name: str, default: bool) -> bool:
@@ -54,6 +57,22 @@ settings = CounterSettings(
     half=env_bool("CAPSULE_HALF", True),
 )
 settings.validate()
+weighing_settings = WeighingSettings(
+    enabled=env_bool("CAPSULE_WEIGHING_ENABLED", False),
+    dt_pin=int(os.getenv("CAPSULE_HX711_DT_PIN", "29")),
+    sck_pin=int(os.getenv("CAPSULE_HX711_SCK_PIN", "31")),
+    samples=int(os.getenv("CAPSULE_WEIGHING_SAMPLES", "10")),
+    stability_grams=float(os.getenv("CAPSULE_WEIGHING_STABILITY_GRAMS", "0.02")),
+    settle_seconds=float(os.getenv("CAPSULE_WEIGHING_SETTLE_SECONDS", "5")),
+    timeout_seconds=float(os.getenv("CAPSULE_WEIGHING_TIMEOUT_SECONDS", "15")),
+    count_mode=os.getenv("CAPSULE_WEIGHING_COUNT_MODE") or "consensus",
+    calibration_path=Path(os.getenv("CAPSULE_WEIGHING_CALIBRATION", str(PROJECT_ROOT / "data/weighing/calibration.json"))),
+    records_path=Path(os.getenv("CAPSULE_WEIGHING_RECORDS", str(PROJECT_ROOT / "data/weighing/measurements.jsonl"))),
+)
+demo_scale = DemoScale() if env_bool("CAPSULE_WEIGHING_DEMO", False) else None
+weighing_service = WeighingService(
+    weighing_settings, factory=(lambda: demo_scale) if demo_scale is not None else None,
+)
 solenoid_settings = SolenoidSettings(
     enabled=env_bool("CAPSULE_SOLENOID_ENABLED", False),
     chip=os.getenv("CAPSULE_SOLENOID_CHIP", "mcp23017"),
@@ -70,6 +89,7 @@ solenoid_settings = SolenoidSettings(
 solenoid_controller = SolenoidCycleController(
     solenoid_settings,
     inference_snapshot=worker.stats,
+    weighing=weighing_service,
 )
 oceanmes_settings = OceanMesSettings.from_env()
 edge_event_log = EdgeEventLog(oceanmes_settings.event_log_path)
@@ -136,6 +156,15 @@ oceanmes_heartbeat = OceanMesHeartbeat(
 )
 
 
+# OCEANMES live runtime: HTTP stays outside the inference thread.
+mes_runtime = RuntimeBridge(
+    oceanmes_settings, edge_event_log,
+    stats=lambda: dict(worker.stats(), runtime_state=runtime_state),
+    start=_start_inference, stop=_stop_inference,
+    snapshot=worker.mes_snapshot, model_path=lambda: settings.model,
+)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     global shutting_down
@@ -145,24 +174,36 @@ async def lifespan(_: FastAPI):
         "edge_process_started",
         initial_state="idle" if start_idle else "local_inference",
     )
+    weighing_service.start()
     if not start_idle:
         _start_inference("local_startup_configuration")
     oceanmes_heartbeat.start()
+    mes_runtime.start()
     try:
         yield
     finally:
         with runtime_lock:
             shutting_down = True
+        mes_runtime.stop()
         oceanmes_heartbeat.stop()
         _stop_inference("process_shutdown")
+        weighing_service.stop()
         edge_event_log.emit("edge_process_stopped")
         edge_event_log.close()
 
 
 app = FastAPI(title="YOLO Capsule Counter", lifespan=lifespan)
+app.include_router(scale_router(
+    weighing_service,
+    snapshot=lambda: worker.stats(),
+    manual_controls_available=lambda: not solenoid_controller.running,
+    demo_scale=demo_scale,
+    on_empty_tare=solenoid_controller.acknowledge_empty_chamber,
+))
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=APP_DIR / "templates")
 STYLE_PATH = APP_DIR / "static" / "styles.css"
+WEIGHING_SCRIPT_PATH = APP_DIR / "static" / "weighing.js"
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -174,7 +215,8 @@ def index(request: Request) -> Any:
             "settings": settings,
             "project_root": PROJECT_ROOT,
             "model_exists": Path(settings.model).exists(),
-            "asset_version": STYLE_PATH.stat().st_mtime_ns,
+            "asset_version": max(STYLE_PATH.stat().st_mtime_ns, WEIGHING_SCRIPT_PATH.stat().st_mtime_ns),
+            "scale_demo": demo_scale is not None,
         },
     )
     response.headers["Cache-Control"] = "no-store, max-age=0"
@@ -208,6 +250,14 @@ def stats() -> JSONResponse:
     payload = worker.stats()
     payload["model_exists"] = Path(settings.model).exists()
     payload["solenoid"] = solenoid_controller.stats()
+    payload["weighing"] = weighing_service.stats()
+    payload["weighing"]["manual_controls_available"] = not payload["solenoid"]["running"]
+    payload["chamber"] = chamber_handshake(payload)
+    payload["capsule_count"] = payload["chamber"]["capsule_count"]
+    # A class total is only unambiguous when the two views also agree on it.
+    for key in ("good_count", "defect_count"):
+        values = [camera.get(key) for camera in payload.get("cameras", [])]
+        payload[key] = values[0] if payload["chamber"]["status"] == "agreed" and len(values) == 2 and values[0] == values[1] else None
     payload["runtime_state"] = runtime_state
     payload["unix_seconds"] = int(time.time())
     payload["oceanmes"] = oceanmes_heartbeat.status()

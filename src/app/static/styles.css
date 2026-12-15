@@ -22,6 +22,14 @@ button:hover { background: #303842; }
 .danger-button { border-color: #77373b; color: #ff9b9f; }
 
 main { padding: 10px; }
+.scale-panel { margin-bottom: 10px; padding: 12px; border: 1px solid #2b3037; border-radius: 6px; background: #14171b; }
+.scale-metrics, .scale-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 22px; font-size: 13px; }
+.scale-metrics strong { font-variant-numeric: tabular-nums; }
+.scale-live strong { font-size: 26px; color: #7ee6a5; }
+#scale-chart { display: block; width: 100%; height: 120px; }
+.scale-panel details { margin-top: 10px; }
+.scale-controls, .scale-note { margin: 12px; }
+.scale-note { color: #9da7b3; font-size: 12px; line-height: 1.5; }
 .camera-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .camera-view { position: relative; min-width: 0; overflow: hidden; border: 1px solid #2b3037; border-radius: 6px; background: #050607; }
 .camera-view header, .camera-view footer { min-height: 36px; display: flex; align-items: center; gap: 14px; padding: 7px 10px; background: #15191e; color: #aab4bf; font-size: 12px; }

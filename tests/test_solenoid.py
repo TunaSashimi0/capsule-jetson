@@ -3,8 +3,12 @@ from __future__ import annotations
 import threading
 import time
 import unittest
+import json
+import tempfile
+from pathlib import Path
 
 from src.capsule_yolo.solenoid import SolenoidCycleController, SolenoidSettings
+from src.capsule_yolo.weighing import WeighingService, WeighingSettings
 
 
 class FakeDriver:
@@ -189,6 +193,128 @@ class SolenoidCycleControllerTests(unittest.TestCase):
         controller._inspection_start_counts = {0: 0}
 
         self.assertFalse(controller._finish_inspection())
+
+
+class WeighedSolenoidCycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        calibration = root / "calibration.json"
+        calibration.write_text(json.dumps({"dt_pin": 29, "sck_pin": 31, "channel": "A", "gain": 128, "counts_per_gram": 1000}))
+        self.raw = 100_000
+        self.capsules = 0
+        self.mismatch = False
+        self.stale = False
+        self.inferences = 0
+        self.events = []
+        owner = self
+
+        class Reader:
+            def read(self):
+                time.sleep(0.005)
+                return owner.raw
+
+            def close(self):
+                pass
+
+        class Driver(FakeDriver):
+            def set_channel(self, channel, active):
+                owner.events.append((time.monotonic(), channel, active))
+                super().set_channel(channel, active)
+                if channel == 0 and active:
+                    owner.raw, owner.capsules = 102_000, 4
+                if channel == 1 and active:
+                    # The measurement must be durable before discharge starts.
+                    assert owner.scale.settings.records_path.exists()
+                    owner.raw, owner.capsules = 100_000, 0
+
+        self.scale = WeighingService(WeighingSettings(
+            enabled=True, samples=3, settle_seconds=0.02, timeout_seconds=0.3,
+            calibration_path=calibration, records_path=root / "records.jsonl",
+        ), factory=Reader)
+        self.scale.start()
+        self.addCleanup(self.scale.stop)
+        self.driver = Driver()
+        self.controller = SolenoidCycleController(
+            SolenoidSettings(enabled=True, intake_seconds=0.02, inspection_seconds=0.04,
+                             discharge_seconds=0.02, cooldown_seconds=0.5),
+            inference_snapshot=self.snapshot, driver_factory=lambda _: self.driver,
+            weighing=self.scale,
+        )
+        self.addCleanup(self.controller.stop)
+
+    def snapshot(self):
+        self.inferences += 1
+        return {"status": "running", "cameras": [
+            {"camera_index": index, "status": "running", "inference_count": self.inferences,
+             "capsule_count": self.capsules - (1 if self.mismatch and index == 1 and self.capsules else 0),
+             "frame_time": time.monotonic() - (10 if self.stale else 0)}
+            for index in (0, 1)
+        ]}
+
+    def test_complete_cycle_saves_once_then_discharges_and_zeroes(self):
+        self.controller.start()
+        self.assertTrue(wait_until(lambda: self.controller.stats()["status"] == "cooldown", timeout=2))
+        self.controller.stop()
+        self.assertEqual([(channel, active) for _, channel, active in self.events],
+                         [(0, True), (0, False), (1, True), (1, False)])
+        record = json.loads(self.scale.settings.records_path.read_text())
+        self.assertEqual(record["capsule_count"], 4)
+        self.assertEqual(record["average_capsule_weight_grams"], 0.5)
+        self.assertAlmostEqual(self.scale.stats()["weight_grams"], 0)
+        self.assertFalse(self.controller.stats()["requires_empty_reset"])
+        self.assertGreaterEqual(self.events[2][0] - self.events[1][0], 0.02 + 0.04)
+
+    def test_mismatch_holds_discharge_and_prevents_second_intake(self):
+        self.mismatch = True
+        self.controller.start()
+        self.assertTrue(wait_until(lambda: self.controller.stats()["status"] == "error", timeout=2))
+        self.assertIn("mismatch", self.controller.stats()["error"])
+        self.assertEqual([(channel, active) for _, channel, active in self.events], [(0, True), (0, False)])
+        self.assertFalse(self.scale.settings.records_path.exists())
+        self.controller.start()
+        self.assertTrue(wait_until(lambda: "Previous cycle" in str(self.controller.stats()["error"]), timeout=1))
+        self.assertEqual(sum(active for _, channel, active in self.events if channel == 0), 1)
+
+    def test_uncalibrated_scale_cannot_open_any_valve(self):
+        self.scale._factor = None
+        self.controller.start()
+        self.assertEqual(self.controller.stats()["status"], "waiting_for_calibration")
+        self.assertFalse(self.events)
+
+    def test_nonempty_startup_cannot_tare_or_admit(self):
+        self.capsules, self.raw = 4, 102_000
+        self.controller.start()
+        self.assertTrue(wait_until(lambda: self.controller.stats()["status"] == "error", timeout=1))
+        self.assertIn("Empty chamber", self.controller.stats()["error"])
+        self.assertFalse(self.scale.stats()["tared"])
+        self.assertFalse(self.events)
+
+    def test_stop_after_admission_does_not_admit_again(self):
+        self.controller.start()
+        self.assertTrue(wait_until(lambda: self.capsules == 4))
+        self.controller.stop()
+        self.controller.start()
+        self.assertTrue(wait_until(lambda: self.controller.stats()["status"] == "error"))
+        self.assertTrue(self.controller.stats()["requires_empty_reset"])
+        self.assertEqual(sum(active for _, channel, active in self.events if channel == 0), 1)
+
+    def test_process_restart_remembers_possible_capsules(self):
+        self.scale.mark_admitted(42)
+        fresh = SolenoidCycleController(
+            self.controller._settings, inference_snapshot=self.snapshot,
+            driver_factory=lambda _: self.driver, weighing=self.scale,
+        )
+        self.addCleanup(fresh.stop)
+        fresh.start()
+        self.assertTrue(wait_until(lambda: fresh.stats()["status"] == "error"))
+        self.assertIn("Previous cycle", fresh.stats()["error"])
+        self.assertFalse(self.events)
+        fresh.stop()
+        self.scale.tare()
+        fresh.acknowledge_empty_chamber()
+        self.assertFalse(self.scale.pending_admission)
 
 
 if __name__ == "__main__":

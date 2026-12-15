@@ -1,0 +1,24 @@
+{
+  "replacement": "models/trained/best.pt",
+  "replacement_sha256": "3a5962a1d2c0ebd2573efd720eb83090ecc8d819e6713c3c6325dc81f3e83a19",
+  "previous_models": [
+    {
+      "original": "models/trained/capsule_yolo11s_obb_best.pt",
+      "file": "capsule_yolo11s_obb_best.pt",
+      "bytes": 20214083,
+      "sha256": "a0a70b84f85f435e616db9334d52161f8853527815e0e50a49b5b4d8b7978b2a"
+    },
+    {
+      "original": "models/trained/capsule_yolo11s_obb_best.engine",
+      "file": "capsule_yolo11s_obb_best.engine",
+      "bytes": 23920498,
+      "sha256": "daf9cf11482ebffebe3086407dcbbbdc4846ed5d41d050c9726752ee48ec0256"
+    },
+    {
+      "original": "models/trained/capsule_yolo11s_obb_best.onnx",
+      "file": "capsule_yolo11s_obb_best.onnx",
+      "bytes": 39275314,
+      "sha256": "ee1a37653415342837b9812427dedd85ecc1cad89df264aee80b9debe5bf39c0"
+    }
+  ]
+}

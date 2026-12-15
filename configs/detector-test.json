@@ -1,0 +1,20 @@
+{
+  "model": "/app/models/trained/best.pt",
+  "source": "gst:nvarguscamerasrc ee-mode=2 tnr-mode=0 sensor-id=0 exposuretimerange=\"17000000 17000000\" aelock=true gainrange=\"1 1\" ispdigitalgainrange=\"1 1\" ! video/x-raw(memory:NVMM), width=(int)3280, height=(int)2464, format=(string)NV12, framerate=(fraction)21/1 ! nvvidconv flip-method=0 ! video/x-raw, width=(int)3280, height=(int)2464, format=(string)BGRx ! videoconvert ! video/x-raw, format=(string)BGR ! appsink drop=true max-buffers=1 sync=false",
+  "secondary_source": "gst:nvarguscamerasrc ee-mode=2 tnr-mode=0 sensor-id=1 exposuretimerange=\"17000000 17000000\" aelock=true gainrange=\"1 1\" ispdigitalgainrange=\"1 1\" ! video/x-raw(memory:NVMM), width=(int)3280, height=(int)2464, format=(string)NV12, framerate=(fraction)21/1 ! nvvidconv flip-method=0 ! video/x-raw, width=(int)3280, height=(int)2464, format=(string)BGRx ! videoconvert ! video/x-raw, format=(string)BGR ! appsink drop=true max-buffers=1 sync=false",
+  "imgsz": 1280,
+  "conf": 0.25,
+  "iou": 0.7,
+  "device": "0",
+  "half": true,
+  "capture_width": 3280,
+  "capture_height": 2464,
+  "capture_fps": 21,
+  "exposure_us": 17000,
+  "analog_gain": 1,
+  "digital_gain": 1,
+  "autofocus": false,
+  "preview_width": 1280,
+  "preview_fps": 2,
+  "preview_jpeg_quality": 84
+}

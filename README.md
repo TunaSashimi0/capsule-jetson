@@ -5,6 +5,7 @@ This project trains and runs a YOLO11-OBB capsule detector for edge-device testi
 Codebase documentation:
 
 - [Architecture and operations](docs/architecture.md)
+- [HX711 weighing test and calibration](docs/weighing.md)
 - [Production-readiness audit and recommended next steps](docs/production-readiness.md)
 
 The current build is intended for controlled development and supervised trials on a trusted network. Read the production-readiness document before exposing the API or enabling unattended solenoid control.
@@ -327,7 +328,7 @@ For the prepared good/bad dataset, reviewed 1280 x 1280 FP16 training settings,
 and manual terminal commands, see [binary capsule training](docs/binary-training.md).
 
 ```powershell
-python -m src.capsule_yolo.train --model yolo11s-obb.pt --epochs 100 --imgsz 1280 --batch 4 --workers 0 --device 0 --name capsule_yolo11s_obb --output-model models/trained/capsule_yolo11s_obb_best.pt
+python -m src.capsule_yolo.train --model yolo11s-obb.pt --epochs 100 --imgsz 1280 --batch 4 --workers 0 --device 0 --name capsule_yolo11s_obb --output-model models/trained/best.pt
 ```
 
 CUDA training uses automatic mixed precision by default (`--amp`), retaining
@@ -340,17 +341,16 @@ The YOLO run artifacts will be written under:
 runs/train/capsule_yolo11s_obb/weights/
 ```
 
-After training, `best.pt` is copied to the deployable path tracked through Git
-LFS:
+After training, `best.pt` is copied to the deployable path:
 
 ```text
-models/trained/capsule_yolo11s_obb_best.pt
+models/trained/best.pt
 ```
 
 ## Validate
 
 ```powershell
-python -m src.capsule_yolo.validate --model models/trained/capsule_yolo11s_obb_best.pt --device 0
+python -m src.capsule_yolo.validate --model models/trained/best.pt --device 0
 ```
 
 ## Export FP16
@@ -375,13 +375,13 @@ Use `--no-half` only when an FP32 export is explicitly required.
 Use a webcam:
 
 ```powershell
-python -m src.capsule_yolo.infer_video --model models/trained/capsule_yolo11s_obb_best.pt --source 0 --device 0
+python -m src.capsule_yolo.infer_video --model models/trained/best.pt --source 0 --device 0
 ```
 
 Use a video file:
 
 ```powershell
-python -m src.capsule_yolo.infer_video --model models/trained/capsule_yolo11s_obb_best.pt --source data/samples/test_video.mp4 --device 0
+python -m src.capsule_yolo.infer_video --model models/trained/best.pt --source data/samples/test_video.mp4 --device 0
 ```
 
 ## Run Basic UI
@@ -457,7 +457,7 @@ http://<jetson-hostname-or-ip>:8000
 Useful `.env.jetson` settings:
 
 ```text
-CAPSULE_MODEL=/app/models/trained/capsule_yolo11s_obb_best.pt
+CAPSULE_MODEL=/app/models/trained/best.pt
 CAPSULE_SOURCE=csi:0
 CAPSULE_SECONDARY_SOURCE=csi:1
 CAPSULE_DEVICE=0
@@ -572,8 +572,8 @@ solenoid power supply for the first LED-only check, and run:
 sudo .venv/bin/python scripts/test_solenoid_ports.py --energize
 ```
 
-The test pulses outputs `0/A0` through `7/A7` one at a time for 0.2 seconds,
-with every output off for 0.5 seconds between pulses, and repeats until Ctrl+C.
+The test pulses outputs `0/A0` through `7/A7` one at a time for 2 seconds,
+with every output off for 1 second between pulses, and repeats until Ctrl+C.
 It defaults to `/dev/i2c-7` and address `0x20`, commands all eight outputs off on
 startup and exit, and does not modify the MCP23017 B port. To test selected
 outputs or make a fixed number of passes:
@@ -588,7 +588,7 @@ I2C1_SDA (pin 3) to SDA, I2C1_SCL (pin 5) to SCL, and GND (pin 9) to GND. Soleno
 power is separate: connect a correctly rated supply to the board's V+ and GND
 terminal. Do not power a solenoid from the Jetson header.
 
-The default trained OBB model is tracked through Git LFS at `models/trained/capsule_yolo11s_obb_best.pt`. Run `git lfs pull` after cloning to retrieve the model and labeled images, or set `CAPSULE_MODEL` to another model path mounted inside the container.
+The active trained OBB model is `models/trained/best.pt`. Place the selected checkpoint there, or set `CAPSULE_MODEL` to another model path mounted inside the container. Previous checkpoint and export backups are under `models/archive/`. Run `git lfs pull` after cloning to retrieve the LFS-backed labeled images.
 
 ## OCEANMES connection
 

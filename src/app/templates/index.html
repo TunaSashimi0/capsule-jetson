@@ -27,6 +27,47 @@
     </header>
 
     <main>
+      <section class="scale-panel" aria-label="Chamber weighing">
+        <div class="scale-metrics">
+          <strong>Chamber scale</strong>
+          <span id="scale-status">Disabled</span>
+          <span id="chamber-agreement">Waiting for both camera counts</span>
+          <span class="scale-live">Current weight <strong id="scale-weight">—</strong> g</span>
+          <span>Last saved total <strong id="scale-total">—</strong> g</span>
+          <span>Last saved count <strong id="scale-count">—</strong></span>
+          <span>Average capsule <strong id="scale-average">—</strong> g</span>
+        </div>
+        <p id="scale-calibration-state" class="scale-note">Checking saved calibration…</p>
+        <div class="scale-controls">
+          <button id="scale-tare" type="button">Zero empty chamber</button>
+          <button id="scale-record" type="button">Save weight with current scan</button>
+          <button id="scale-reference" type="button">Check saved reference</button>
+        </div>
+        <details id="scale-history" open>
+          <summary>Current weight · last 60 seconds</summary>
+          <canvas id="scale-chart" height="120" role="img" aria-label="Live net weight in grams over the last 60 seconds"></canvas>
+          <p id="scale-chart-caption" class="scale-note">Waiting for calibrated weight readings.</p>
+        </details>
+        <details id="scale-setup">
+          <summary>Initial calibration / replace saved calibration</summary>
+          <p class="scale-note">Calibrate once with a measured reference mass. The saved calibration is reused for every pass and after restarts.
+            For normal testing, only zero the empty chamber. Keep the reference mass for later checks.</p>
+          <p class="scale-note">For initial setup: zero empty → place reference mass → enter its measured grams → save calibration → remove mass → zero empty.</p>
+          <div class="scale-controls">
+            <label>Known mass (g) <input id="scale-known-mass" type="number" min="0.001" step="any" placeholder="Enter measured test mass"></label>
+            <button id="scale-calibrate" type="button">Save initial calibration</button>
+          </div>
+          {% if scale_demo %}
+          <div class="scale-controls">
+            <strong>SIMULATED SCALE · camera inference remains real</strong>
+            <label>Simulated load (g) <input id="scale-demo-mass" type="number" step="any" value="0"></label>
+            <button id="scale-demo-load" type="button">Set simulated load</button>
+          </div>
+          {% endif %}
+        </details>
+        <p id="scale-detail" class="scale-note"></p>
+        <p id="scale-message" class="scale-note" role="status"></p>
+      </section>
       <section class="camera-grid" aria-label="Dual camera review">
         <article class="camera-view">
           <header>
@@ -105,6 +146,7 @@
       </footer>
     </main>
 
+    <script src="{{ url_for('static', path='/weighing.js') }}?v={{ asset_version }}"></script>
     <script>
       const byId = (id) => document.getElementById(id);
       const feeds = [0, 1].map((index) => byId(`video-feed-${index}`));
@@ -134,9 +176,9 @@
         try {
           const response = await fetch("/stats", { cache: "no-store" });
           const data = await response.json();
-          byId("capsule-count").textContent = data.capsule_count ?? 0;
-          byId("good-count").textContent = data.good_count ?? 0;
-          byId("defect-count").textContent = data.defect_count ?? 0;
+          byId("capsule-count").textContent = data.capsule_count ?? "—";
+          byId("good-count").textContent = data.good_count ?? "—";
+          byId("defect-count").textContent = data.defect_count ?? "—";
           byId("fps").textContent = Number(data.fps ?? 0).toFixed(1);
           const clipping = Number(data.highlight_clip_pct ?? 0).toFixed(2);
           const luma = Number(data.mean_luma ?? 0).toFixed(1);
@@ -148,12 +190,23 @@
             ? `${data.preview_width ?? 1280}px review · ${data.preview_fps ?? 2} FPS`
             : "Preview paused · detection active";
           const solenoid = data.solenoid ?? {};
+          const chamber = data.chamber ?? {};
+          byId("chamber-agreement").textContent = chamber.status === "agreed"
+            ? `Camera handshake: ${chamber.capsule_count} capsules in both views`
+            : chamber.error || "Waiting for both camera counts";
           const phaseNames = {
             intake_open: "Channel 0 open",
             inspecting: "Inspecting",
             discharge_open: "Channel 1 open",
             cooldown: "Cooldown",
             waiting_for_inference: "Waiting for inference",
+            waiting_for_calibration: "Calibrate before automatic intake",
+            confirming_empty: "Waiting for both cameras to confirm empty",
+            zeroing: "Zeroing empty chamber",
+            settling_after_intake: "Settling after intake",
+            settling_after_discharge: "Settling after discharge",
+            settling_weight: "Sampling stable weight",
+            waiting_for_count_agreement: "Waiting for matching camera counts",
             disabled: "Solenoid disabled",
             stopped: "Solenoid stopped",
             error: "Solenoid error"

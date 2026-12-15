@@ -33,6 +33,8 @@ Thumbs.db
 /data/oceanmes/
 /data/captures/
 /data/capture-demo/
+/data/weighing/
+/data/weighing-demo/
 /datasets/
 *.cache
 

@@ -5,9 +5,31 @@ from unittest.mock import Mock, patch
 import cv2
 
 from src.capsule_yolo.video_source import open_video_capture, parse_video_source
+from src.capsule_yolo.gst_capture import limit_delivery_rate
 
 
 class VideoSourceTests(unittest.TestCase):
+    @patch("src.capsule_yolo.gst_capture.GstPipeCapture")
+    @patch("src.capsule_yolo.video_source.cv2_has_gstreamer", return_value=False)
+    def test_inference_drops_surplus_frames_without_changing_resolution_or_capture_rate(self, _, pipe_capture):
+        open_video_capture("csi:1", width=3280, height=2464, framerate=21, delivery_fps=5)
+        args, kwargs = pipe_capture.call_args
+        pipeline = limit_delivery_rate(args[0], kwargs["delivery_fps"])
+        self.assertIn("framerate=(fraction)21/1", pipeline)
+        self.assertIn("width=(int)3280, height=(int)2464", pipeline)
+        self.assertIn("videorate drop-only=true max-rate=5 ! videoconvert", pipeline)
+        self.assertEqual((args[1], args[2]), (3280, 2464))
+
+    @patch("src.capsule_yolo.gst_capture.GstPipeCapture")
+    @patch("src.capsule_yolo.video_source.cv2_has_gstreamer", return_value=False)
+    def test_csi_uses_native_gstreamer_when_opencv_has_no_gstreamer(self, _, pipe_capture):
+        capture, spec = open_video_capture("csi:1", width=3280, height=2464, framerate=21)
+        self.assertIs(capture, pipe_capture.return_value)
+        self.assertEqual(spec.sensor_id, 1)
+        pipeline, width, height = pipe_capture.call_args.args
+        self.assertIn("sensor-id=1", pipeline)
+        self.assertEqual((width, height), (3280, 2464))
+
     def test_csi_pipeline_uses_requested_resolution(self) -> None:
         spec = parse_video_source(
             "csi:1",

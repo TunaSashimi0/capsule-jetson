@@ -11,7 +11,7 @@ fi
 
 IMAGE_NAME=${IMAGE_NAME:-yolo-capsule:jetson}
 CONTAINER_NAME=${CONTAINER_NAME:-yolo-capsule}
-CAPSULE_MODEL=${CAPSULE_MODEL:-/app/models/trained/capsule_yolo11s_obb_best.pt}
+CAPSULE_MODEL=${CAPSULE_MODEL:-/app/models/trained/best.pt}
 CAPSULE_SOURCE=${CAPSULE_SOURCE:-csi:0}
 CAPSULE_SECONDARY_SOURCE=${CAPSULE_SECONDARY_SOURCE:-csi:1}
 CAPSULE_DEVICE=${CAPSULE_DEVICE:-0}

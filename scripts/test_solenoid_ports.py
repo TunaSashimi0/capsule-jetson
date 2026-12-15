@@ -131,10 +131,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="ordered ports/ranges to cycle (default: 0-7)",
     )
     parser.add_argument(
-        "--on-seconds", type=float, default=0.2, help="energized time per port (default: 0.2)"
+        "--on-seconds", type=float, default=0.2, help="energized time per port (default: 2.0)"
     )
     parser.add_argument(
-        "--gap-seconds", type=float, default=0.5, help="all-off time between ports (default: 0.5)"
+        "--gap-seconds", type=float, default=0.2, help="all-off time between ports (default: 1.0)"
     )
     parser.add_argument(
         "--cycles",

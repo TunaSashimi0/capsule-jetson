@@ -1,4 +1,4 @@
-model: models/trained/capsule_yolo11s_obb_best.pt
+model: models/trained/best.pt
 source: 0
 imgsz: 1280
 conf: 0.25

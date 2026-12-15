@@ -155,6 +155,7 @@ class VideoWorker:
         self._preview_sequences: dict[int, int] = {}
         self._preview_clients: dict[int, int] = {}
         self._pending_previews: dict[int, PreviewPacket] = {}
+        self._mes_packets = {}
         self._preview_condition = threading.Condition(self._lock)
         self._placeholder_cache: dict[tuple[str, int, int], bytes] = {}
         self._stats = CounterStats()
@@ -167,6 +168,7 @@ class VideoWorker:
             self._stop_event.clear()
             self._latest_jpegs.clear()
             self._pending_previews.clear()
+            self._mes_packets.clear()
             camera_stats = self._initial_camera_stats(settings, status="starting")
             self._stats = self._aggregate_stats(camera_stats, settings, status="starting")
             self._preview_thread = threading.Thread(
@@ -205,6 +207,7 @@ class VideoWorker:
             if not preview_alive:
                 self._preview_thread = None
             self._pending_previews.clear()
+            self._mes_packets.clear()
             status = "stop timeout" if worker_alive or preview_alive else "stopped"
             self._stats.status = status
             for camera in self._stats.cameras:
@@ -300,6 +303,7 @@ class VideoWorker:
                     exposure_us=settings.exposure_us,
                     analog_gain=settings.analog_gain,
                     digital_gain=settings.digital_gain,
+                    delivery_fps=5,
                 )
                 if not capture.isOpened():
                     capture.release()
@@ -411,6 +415,7 @@ class VideoWorker:
                     exposure_us=settings.exposure_us,
                     analog_gain=settings.analog_gain,
                     digital_gain=settings.digital_gain,
+                    delivery_fps=5,
                 )
                 if not replacement.isOpened():
                     replacement.release()
@@ -428,9 +433,29 @@ class VideoWorker:
                     replacement.release()
         return None
 
+    def mes_snapshot(self, camera_index=0, preview=False):
+        """Encode a recent inference result outside the camera/inference thread."""
+        with self._lock:
+            item = self._mes_packets.get(camera_index)
+            running = self._stats.status == "running"
+        if not running or item is None or time.time() - item[0] > 5:
+            raise ValueError("No fresh inference frame for this camera.")
+        captured_at, packet = item
+        summary = packet.summary
+        image = lightweight_preview(packet.frame, summary, max_width=1280 if preview else 0,
+                                    fps=packet.fps, source_label=packet.source_label)
+        ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80 if preview else 95])
+        if not ok:
+            raise ValueError("Could not encode camera evidence.")
+        confidences = [m.confidence * 100 for m in summary.measurements if m.class_name == "capsule_defect"]
+        return {"jpeg": encoded.tobytes(), "captured_at": captured_at,
+                "capsule_count": summary.capsule_count, "defect_count": summary.defect_count,
+                "confidence": round(max(confidences), 2) if confidences else None}
+
     def _offer_preview(self, packet: PreviewPacket) -> None:
         """Keep only the newest frame; inference never waits for preview work."""
         with self._preview_condition:
+            self._mes_packets[packet.camera_index] = (time.time(), packet)
             if self._preview_clients.get(packet.camera_index, 0) <= 0:
                 return
             self._pending_previews[packet.camera_index] = packet

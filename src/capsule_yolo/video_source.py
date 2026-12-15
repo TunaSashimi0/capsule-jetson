@@ -124,6 +124,7 @@ def open_video_capture(
     exposure_us: int = DEFAULT_EXPOSURE_US,
     analog_gain: float = DEFAULT_ANALOG_GAIN,
     digital_gain: float = DEFAULT_DIGITAL_GAIN,
+    delivery_fps: int | None = None,
 ) -> tuple[cv2.VideoCapture, VideoSourceSpec]:
     spec = parse_video_source(
         source,
@@ -135,6 +136,11 @@ def open_video_capture(
         digital_gain=digital_gain,
     )
     if spec.requires_gstreamer and not cv2_has_gstreamer():
+        if spec.sensor_id is not None:
+            from src.capsule_yolo.gst_capture import GstPipeCapture
+
+            options = {"delivery_fps": min(delivery_fps, framerate)} if delivery_fps is not None else {}
+            return GstPipeCapture(spec.capture_source, width, height, **options), spec
         raise RuntimeError(
             "OpenCV was built without GStreamer support. CSI sources like "
             f"{source!r} need a Jetson/OpenCV build with GStreamer enabled."
